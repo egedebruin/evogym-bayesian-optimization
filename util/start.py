@@ -29,6 +29,7 @@ def read_args():
 						type=int)
 	parser.add_argument('--global-controller', help='Use the global controller instead of the local controller', required=False, type=int)
 	parser.add_argument('--neighbour-vision', help='Number of voxels a voxel sees in modular controler', required=False, type=int)
+	parser.add_argument('--git-branch', help='Git branch', required=False, type=str, default="main")
 
 	args = parser.parse_args()
 	config.LEARN_ITERATIONS = args.learn
@@ -74,7 +75,7 @@ def read_args():
 	if args.short:
 		config.FUNCTION_EVALUATIONS = 100000
 		extra += "_short-" + str(args.short)
-	config.FOLDER = f"results/learn-{args.learn}_inherit-{args.inherit_samples}_type-{args.inherit_type}_pool-{args.social_pool}_environment-{args.environment}_method-{args.learn_method}{extra}_repetition-{args.repetition}/"
+	config.FOLDER = f"results/{args.git_branch}/learn-{args.learn}_inherit-{args.inherit_samples}_type-{args.inherit_type}_pool-{args.social_pool}_environment-{args.environment}_method-{args.learn_method}{extra}_repetition-{args.repetition}/"
 
 def make_rng_seed():
 	seed = int(datetime.now().timestamp() * 1e6) % 2**32
