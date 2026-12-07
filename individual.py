@@ -1,7 +1,5 @@
+import math
 from copy import deepcopy
-
-import numpy as np
-from scipy.ndimage import shift
 
 from configs import config
 from robot.body import Body
@@ -28,14 +26,19 @@ class Individual:
         self.inherited_experience = inherited_experience
 
     def add_restart_values(self, objective_value, best_brain, experience, parent_id):
-        self.add_evaluation(objective_value, best_brain, experience, -1)
-        self.parent_id = parent_id
-
-    def add_evaluation(self, objective_value, best_brain, experience, best_inherited_objective_value):
         self.objective_value = objective_value
         self.best_brain = best_brain
         self.experience = experience
-        self.best_inherited_objective_value = best_inherited_objective_value
+        self.best_inherited_objective_value = -1
+        self.parent_id = parent_id
+
+    def add_evaluation(self, experience, inherited_objective_values):
+        best_experience = max(experience, key=lambda x: x[1])
+
+        self.experience = experience
+        self.best_brain = best_experience[0]
+        self.objective_value = best_experience[1]
+        self.best_inherited_objective_value = max(inherited_objective_values) if len(inherited_objective_values) > 0 else -math.inf
 
     def to_file_string(self):
         return f"{self.id};{self.body.grid.tolist()};{self.brain.to_string()};{self.best_brain};{self.parent_id};{self.objective_value};{self.original_generation};{self.best_inherited_objective_value}"
@@ -60,7 +63,7 @@ class Individual:
             sorted(ind.experience, key=lambda x: x[1], reverse=True)
             for ind in selected_individuals
         ]
-        for i in range(config.LEARN_ITERATIONS):
+        for i in range(config.INHERIT_SAMPLES):
             for j in range(config.SOCIAL_POOL):
                 if pre_sorted_experiences[j][i][0] not in [exp[0] for exp in self.inherited_experience]:
                     self.inherited_experience.append(pre_sorted_experiences[j][i])
@@ -74,7 +77,7 @@ class Individual:
         elif config.INHERIT_TYPE == 'random':
             selected_individuals = rng.choice(population, size=config.SOCIAL_POOL, replace=False).tolist()
         elif config.INHERIT_TYPE == 'similar':
-            selected_individuals = sorted(population, key=lambda ind: Individual.hamming_distance(self.body.grid, ind.body.grid))[:config.SOCIAL_POOL]
+            selected_individuals = sorted(population, key=lambda ind: Body.hamming_distance(self.body.grid, ind.body.grid))[:config.SOCIAL_POOL]
         elif config.INHERIT_TYPE == 'cell':
             if archive is None:
                 raise ValueError("Invalid INHERIT TYPE: cell. Archive is none.")
@@ -91,39 +94,3 @@ class Individual:
             raise ValueError(f"Unknown INHERIT TYPE: {config.INHERIT_TYPE}")
 
         self.do_the_inherit(selected_individuals)
-
-
-    @staticmethod
-    def hamming_distance(A, B):
-        A = np.array(A)
-        B = np.array(B)
-        gl = config.GRID_LENGTH
-
-        A_non_zero = np.count_nonzero(A)
-        B_non_zero = np.count_nonzero(B)
-
-        min_dist = np.inf
-        shifts = range(-gl + 1, gl)
-
-        for dx_a in shifts:
-            A_shifted = shift(A, shift=(dx_a, 0), order=0, cval=0)
-            for dy_a in shifts:
-                A_final = shift(A_shifted, shift=(0, dy_a), order=0, cval=0)
-
-                A_nz = np.count_nonzero(A_final)
-                if A_nz != A_non_zero:
-                    continue
-
-                for dx_b in shifts:
-                    B_shifted = shift(B, shift=(dx_b, 0), order=0, cval=0)
-                    for dy_b in shifts:
-                        B_final = shift(B_shifted, shift=(0, dy_b), order=0, cval=0)
-
-                        B_nz = np.count_nonzero(B_final)
-                        if B_nz != B_non_zero:
-                            continue
-
-                        dist = np.count_nonzero(A_final != B_final)
-                        min_dist = min(min_dist, dist)
-
-        return min_dist
