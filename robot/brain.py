@@ -36,10 +36,10 @@ class Brain(ABC):
 
     @staticmethod
     @abstractmethod
-    def next_point_to_controller_values(next_point, actuator_indices):
+    def next_point_to_all_values(next_point, actuator_indices):
         pass
 
     @staticmethod
     @abstractmethod
-    def controller_values_to_next_point(controller_values):
+    def all_values_to_next_point(controller_values):
         pass

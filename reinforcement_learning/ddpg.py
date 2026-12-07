@@ -25,7 +25,7 @@ class DDPG(RL):
         self.target_critic_output_weights = None
         self.target_critic_output_biases = None
 
-        self.set_target_critic_parameters()
+        # self.set_target_critic_parameters()
 
 
     def set_target_critic_parameters(self):
@@ -51,11 +51,14 @@ class DDPG(RL):
     def set_policy_optimizer(self, policy_weights, policy_lr):
         super().set_policy_optimizer(list(policy_weights.values()), policy_lr)
 
-    def post_action(self, policy_weights, sensor_input, normalized_sensor_input, next_sensor_input, normalized_next_sensor_input, reward, raw_action, buffer):
+    def set_critic_optimizer(self, critic_weights, critic_lr):
+        super().set_critic_optimizer(list(critic_weights.values()), critic_lr)
+
+    def post_action(self, policy_weights, sensor_input, normalized_sensor_input, next_sensor_input, normalized_next_sensor_input, reward, raw_action, buffer, actuator_indices):
         super().post_action(policy_weights, sensor_input, normalized_sensor_input, next_sensor_input,
-                            normalized_next_sensor_input, reward, raw_action, buffer)
+                            normalized_next_sensor_input, reward, raw_action, buffer, actuator_indices)
         buffer.append((normalized_sensor_input, raw_action, reward, normalized_next_sensor_input))
-        self.update(policy_weights, buffer)
+        self.update(policy_weights, buffer, actuator_indices)
 
     def control(self, sensor_input, policy_weights):
         """
@@ -75,7 +78,7 @@ class DDPG(RL):
             return policy_input + policy_output
         return num_actuators * (policy_input + policy_output)
 
-    def update(self, policy_weights, buffer):
+    def update(self, policy_weights, buffer, actuator_indices):
         # Make sure buffer has enough samples
         batch_size = min(64, len(buffer))
 
@@ -84,21 +87,34 @@ class DDPG(RL):
 
         # Unpack batch into arrays
         states, actions, rewards, next_states = zip(*batch)
+
         states = np.stack(states)
         actions = np.stack(actions)
         rewards = np.array(rewards).reshape(-1, 1)
         next_states = np.stack(next_states)
 
+        # Convert to critic inputs (25 actuators, zero-padded)
+        critic_states = np.zeros((states.shape[0], 25, states.shape[2]), dtype=np.float32)
+        critic_actions = np.zeros((actions.shape[0], 25, actions.shape[2]), dtype=np.float32)
+        critic_next_states = np.zeros((next_states.shape[0], 25, next_states.shape[2]), dtype=np.float32)
+
+        critic_states[:, actuator_indices] = states
+        critic_actions[:, actuator_indices] = actions
+        critic_next_states[:, actuator_indices] = next_states
+
+        # Convert to tensors
         normalized_sensor_inputs = torch.as_tensor(states, dtype=torch.float32)
-        raw_actions = torch.as_tensor(actions, dtype=torch.float32)
         rewards = torch.as_tensor(rewards, dtype=torch.float32)
-        normalized_next_sensor_inputs = torch.as_tensor(next_states, dtype=torch.float32)
+
+        critic_states = torch.as_tensor(critic_states, dtype=torch.float32)
+        critic_actions = torch.as_tensor(critic_actions, dtype=torch.float32)
+        critic_next_states = torch.as_tensor(critic_next_states, dtype=torch.float32)
 
         if self.do_update_critic:
             for i in range(5):
-                self.update_critic(policy_weights, normalized_sensor_inputs, raw_actions, rewards, normalized_next_sensor_inputs)
+                self.update_critic(policy_weights, critic_states, critic_actions, rewards, critic_next_states)
         if self.do_update_policy:
-            self.update_policy(policy_weights, normalized_sensor_inputs)
+            self.update_policy(policy_weights, normalized_sensor_inputs, critic_states, actuator_indices)
 
     def update_critic(self, policy_weights, normalized_sensor_inputs, raw_actions, rewards, normalized_next_sensor_inputs):
         """
@@ -149,19 +165,32 @@ class DDPG(RL):
         ]:
             target.data.copy_(self.tau * source.data + (1.0 - self.tau) * target.data)
 
-    def update_policy(self, policy_weights, normalized_sensor_inputs):
+    def update_policy(self, policy_weights, normalized_sensor_inputs, critic_states, actuator_indices):
         B, M, input_dim = normalized_sensor_inputs.shape
 
         all_actions = []
 
         for m in range(M):
-            hidden = F.relu(normalized_sensor_inputs[:, m, :] @ policy_weights['hidden_weights'] + policy_weights['hidden_biases'])
+            hidden = F.relu(
+                normalized_sensor_inputs[:, m, :] @ policy_weights['hidden_weights'] + policy_weights['hidden_biases'])
             a = torch.sigmoid(hidden @ policy_weights['output_weights'] + policy_weights['output_biases'])
             all_actions.append(a)
-        all_actions = torch.cat(all_actions, dim=-1)  # (B, M*output_dim)
+
+        all_actions = torch.cat(all_actions, dim=-1)  # (B, M * output_dim)
+
+        # Zero-pad to the maximum of 25 actuators
+        output_dim = all_actions.shape[-1] // M
+        padded_actions = torch.zeros(
+            B, 25 * output_dim,
+            device=all_actions.device,
+            dtype=all_actions.dtype
+        )
+
+        actions_reshaped = all_actions.view(B, M, output_dim)
+        padded_actions.view(B, 25, output_dim)[:, actuator_indices, :] = actions_reshaped
 
         # Concatenate states and actions for global critic
-        critic_inputs = torch.cat([normalized_sensor_inputs.reshape(B, -1), all_actions], dim=-1)
+        critic_inputs = torch.cat([critic_states.reshape(B, -1), padded_actions], dim=-1)
         policy_loss = -self.forward_critic(critic_inputs).mean()
 
         self.policy_optimizer.zero_grad()

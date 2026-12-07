@@ -34,16 +34,12 @@ class RL(ABC, nn.Module):
                 for k, v in self.create_critic_params(num_actuators).items()}
         self.policy_optimizer = None
         self.critic_optimizer = None
-        self.set_critic_parameters(args)
-        self.set_critic_optimizer(self.critic_lr)
+        # self.set_critic_parameters(args)
+        # self.set_critic_optimizer(self.critic_lr)
 
 
-    def set_critic_optimizer(self, critic_lr):
-        critic_params = [self.critic_hidden_weights, self.critic_hidden_biases,
-                         self.critic_hidden2_weights, self.critic_hidden2_biases,
-                         self.critic_output_weights, self.critic_output_biases]
-
-        self.critic_optimizer = torch.optim.Adam(critic_params, lr=critic_lr)
+    def set_critic_optimizer(self, critic_weights, critic_lr):
+        self.critic_optimizer = torch.optim.Adam(critic_weights, lr=critic_lr)
 
     def set_policy_optimizer(self, policy_weights, policy_lr):
         self.policy_optimizer = torch.optim.Adam(policy_weights, lr=policy_lr)
@@ -58,7 +54,17 @@ class RL(ABC, nn.Module):
         self.critic_output_weights = RL.from_args(args, 'critic_output_weights')
         self.critic_output_biases = RL.from_args(args, 'critic_output_biases')
 
-    def post_action(self, policy_weights, sensor_input, normalized_sensor_input, next_sensor_input, normalized_next_sensor_input, reward, raw_action, buffer):
+    def get_critic_parameters(self):
+        return {
+            'critic_hidden_weights': self.critic_hidden_weights,
+            'critic_hidden_biases': self.critic_hidden_biases,
+            'critic_hidden2_weights': self.critic_hidden2_weights,
+            'critic_hidden2_biases': self.critic_hidden2_biases,
+            'critic_output_weights': self.critic_output_weights,
+            'critic_output_biases': self.critic_output_biases
+        }
+
+    def post_action(self, policy_weights, sensor_input, normalized_sensor_input, next_sensor_input, normalized_next_sensor_input, reward, raw_action, buffer, actuator_indices):
         return
 
     @abstractmethod
@@ -86,7 +92,7 @@ class RL(ABC, nn.Module):
         policy_input_dim = BrainNN.NUMBER_OF_INPUT_NEURONS
         hidden_dim1 = 128  # first hidden layer
         hidden_dim2 = 64  # second hidden layer
-        policy_output_dim = 1  # Q-value
+        policy_output_dim = 1  # Action
         if BrainNN.GLOBAL_CONTROLLER:
             policy_output_dim = 25
         output_dim = 1 # Q-value

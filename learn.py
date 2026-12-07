@@ -50,30 +50,30 @@ def learn(individual, rng, current_world):
 		logger.error(robot_body.grid)
 		return -math.inf, [], individual
 
+	inherited_experience = brain.update_experience_with_actuator_indices(individual.inherited_experience, actuator_indices)
+
 	rl_agent = None
+	optimizer = None
 	if config.LEARN_METHOD == TYPE_DDPG:
 		rl_agent = DDPG(len(actuator_indices))
 	elif config.LEARN_METHOD == TYPE_PPO:
 		rl_agent = PPO(len(actuator_indices))
-
-	optimizer = CustomBayesianOptimization(
-		f=None,
-		pbounds=brain.get_p_bounds(actuator_indices),
-		allow_duplicate_points=True,
-		random_state=int(rng.integers(low=0, high=2 ** 32)),
-		acquisition_function=acquisition.UpperConfidenceBound(kappa=config.LEARN_KAPPA,
-															  random_state=int(rng.integers(low=0, high=2 ** 32)))
-	)
-	optimizer.set_gp_params(kernel=Matern(nu=config.LEARN_NU, length_scale=config.LEARN_LENGTH_SCALE, length_scale_bounds="fixed"))
-
-	inherited_experience = brain.update_experience_with_actuator_indices(individual.inherited_experience, actuator_indices)
-
-	alphas = np.array([])
-	if config.INHERIT_SAMPLES == 0:
-		for experience_sample, objective_value in inherited_experience:
-			alphas = np.append(alphas, config.LEARN_INHERITED_ALPHA)
-			optimizer.register(params=experience_sample, target=objective_value)
-			optimizer.set_gp_params(alpha=alphas)
+	elif config.LEARN_METHOD == TYPE_BO:
+		optimizer = CustomBayesianOptimization(
+			f=None,
+			pbounds=brain.get_p_bounds(actuator_indices),
+			allow_duplicate_points=True,
+			random_state=int(rng.integers(low=0, high=2 ** 32)),
+			acquisition_function=acquisition.UpperConfidenceBound(kappa=config.LEARN_KAPPA,
+																  random_state=int(rng.integers(low=0, high=2 ** 32)))
+		)
+		optimizer.set_gp_params(kernel=Matern(nu=config.LEARN_NU, length_scale=config.LEARN_LENGTH_SCALE, length_scale_bounds="fixed"))
+		alphas = np.array([])
+		if config.INHERIT_SAMPLES == 0:
+			for experience_sample, objective_value in inherited_experience:
+				alphas = np.append(alphas, config.LEARN_INHERITED_ALPHA)
+				optimizer.register(params=experience_sample, target=objective_value)
+				optimizer.set_gp_params(alpha=alphas)
 
 	previous_policy = None
 	inherited_objective_values = []
@@ -81,45 +81,54 @@ def learn(individual, rng, current_world):
 	transition_buffer = deque(maxlen=2000)
 	for iteration in range(config.LEARN_ITERATIONS):
 		logger.info(f"Learn iteration {iteration + 1}")
+		print(f"Learn iteration {iteration + 1}", flush=True)
 
 		next_point = get_next_point_from_inheritance(iteration, optimizer, brain, actuator_indices, inherited_experience)
 
 		if config.LEARN_METHOD == TYPE_BO:
-			controller_values = brain.next_point_to_controller_values(next_point, actuator_indices)
-			args = {k: torch.nn.Parameter(torch.tensor(v, dtype=torch.float32))
-				for k, v in controller_values.items()}
+			all_values = brain.next_point_to_all_values(next_point, actuator_indices)
+			controller_args = {k: torch.nn.Parameter(torch.tensor(v, dtype=torch.float32))
+				for k, v in all_values.items()}
 		elif config.LEARN_METHOD in RL_TYPES and iteration == 0:
 			# First iteration
 			rl_agent.set_update_networks(True, True)
-			controller_values = brain.next_point_to_controller_values(next_point, actuator_indices)
-			args = {k: torch.nn.Parameter(torch.tensor(v, dtype=torch.float32))
-					for k, v in controller_values.items()}
-			rl_agent.set_policy_optimizer(args, rl_agent.policy_lr)
+			all_values = brain.next_point_to_all_values(next_point, actuator_indices)
+			controller_args = {k: torch.nn.Parameter(torch.tensor(v, dtype=torch.float32))
+					for k, v in all_values.items() if "critic" not in k}
+			critic_args = {k: torch.nn.Parameter(torch.tensor(v, dtype=torch.float32))
+						   for k, v in all_values.items() if "critic" in k}
+			rl_agent.set_critic_parameters(critic_args)
+			rl_agent.set_policy_optimizer(controller_args, rl_agent.policy_lr)
+			rl_agent.set_critic_optimizer(critic_args, rl_agent.critic_lr)
+			rl_agent.set_target_critic_parameters()
 		elif config.LEARN_METHOD in RL_TYPES and iteration + 1 == config.LEARN_ITERATIONS:
 			# Last iteration
 			rl_agent.set_update_networks(False, False)
 			best_brain = max(experience, key=lambda x: x[1])[0]
-			controller_values = brain.next_point_to_controller_values(best_brain, actuator_indices)
-			args = {k: torch.nn.Parameter(torch.tensor(v, dtype=torch.float32))
-					for k, v in controller_values.items()}
+			all_values = brain.next_point_to_all_values(best_brain, actuator_indices)
+			controller_args = {k: torch.nn.Parameter(torch.tensor(v, dtype=torch.float32))
+					for k, v in all_values.items()}
 		elif config.LEARN_METHOD in RL_TYPES:
 			# Intermediate iteration
 			if config.LEARN_METHOD == TYPE_PPO and iteration % config.RL_EVALUATIONS_FREQUENCY == config.RL_EVALUATIONS_FREQUENCY - 1:
 				rl_agent.set_update_networks(False, False)
 			else:
 				rl_agent.set_update_networks(True, True)
-			args = previous_policy
+			controller_args = previous_policy
 		else:
 			raise NotImplementedError
 
-		controller = Controller(args)
+		controller = Controller(controller_args)
 		controller.set_rl_agent(rl_agent)
 
 		sensors = Sensors(robot_body.grid)
 
 		result = world.run_simulator(sim, controller, sensors, viewer, config.SIMULATION_LENGTH, True, individual.original_generation, transition_buffer)
 		previous_policy = controller.policy_weights
-		end_next_point = brain.controller_values_to_next_point({k: v.detach().numpy() for k, v in previous_policy.items()})
+		previous_critic = rl_agent.get_critic_parameters()
+		all_values = {k: v.detach().cpu().numpy() for k, v in previous_policy.items()}
+		all_values.update({k: v.detach().cpu().numpy() for k, v in previous_critic.items()})
+		end_next_point = brain.all_values_to_next_point(all_values)
 
 		if (iteration < config.INHERIT_SAMPLES and len(inherited_experience) > 0) or (
 				iteration == 0 and config.INHERIT_SAMPLES == -1):
@@ -138,9 +147,10 @@ def learn(individual, rng, current_world):
 	return experience, inherited_objective_values, individual
 
 def get_next_point_from_inheritance(iteration, optimizer, brain, actuator_indices, inherited_experience):
-	if iteration == 0 and config.INHERIT_SAMPLES == -1 and config.DARWINIAN:
+	if ((iteration == 0 and config.INHERIT_SAMPLES == -1) or (iteration < config.INHERIT_SAMPLES and len(inherited_experience) == 0)) and config.DARWINIAN:
 		return brain.to_next_point(actuator_indices)
 	elif iteration < config.INHERIT_SAMPLES and len(inherited_experience) > 0:
 		return inherited_experience[iteration][0]
-	else:
-		return optimizer.suggest()
+	elif optimizer is not None:
+			return optimizer.suggest()
+	return None

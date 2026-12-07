@@ -78,10 +78,10 @@ class ControllerNN(Controller):
             processed_inputs.append(new_sensors)
         return processed_inputs
 
-    def post_action(self, sensor_input, normalized_sensor_input, next_sensor_input, normalized_next_sensor_input, reward, raw_action, buffer):
+    def post_action(self, sensor_input, normalized_sensor_input, next_sensor_input, normalized_next_sensor_input, reward, raw_action, buffer, actuator_indices):
         if self.rl_agent is None:
             return
-        self.rl_agent.post_action(self.policy_weights, sensor_input, normalized_sensor_input, next_sensor_input, normalized_next_sensor_input, reward, raw_action, buffer)
+        self.rl_agent.post_action(self.policy_weights, sensor_input, normalized_sensor_input, next_sensor_input, normalized_next_sensor_input, reward, raw_action, buffer, actuator_indices)
 
     def post_rollout(self, last_sensor_input):
         if self.rl_agent is None:

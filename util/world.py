@@ -74,7 +74,8 @@ def run_simulator(sim, controller, sensors, viewer, simulator_length, headless, 
 
             next_sensor_input = sensors.get_input_from_sensors(sim, generation_index)
             normalized_next_sensor_input = controller.adjust_sensor_input(next_sensor_input)
-            controller.post_action(sensor_input, normalized_sensor_input, next_sensor_input, normalized_next_sensor_input, reward, raw_action, transition_buffer)
+            controller.post_action(sensor_input, normalized_sensor_input, next_sensor_input, normalized_next_sensor_input, reward,
+                                   raw_action, transition_buffer, sim.get_actuator_indices('robot'))
 
         # Step simulation
         sim.step()
