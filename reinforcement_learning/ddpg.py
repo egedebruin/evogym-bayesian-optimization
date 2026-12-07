@@ -15,6 +15,9 @@ class DDPG(RL):
         self.policy_lr = 1e-4
         self.critic_lr = 1e-4
         self.tau = 0.01
+        self.noise_theta = 0.15
+        self.noise_sigma = 0.2
+        self.noise_state = None
 
         super().__init__(num_actuators)
 
@@ -70,6 +73,13 @@ class DDPG(RL):
             hidden = F.relu(sensor_tensor @ policy_weights['hidden_weights'] + policy_weights['hidden_biases'])
             raw_output = hidden @ policy_weights['output_weights'] + policy_weights['output_biases']
             raw_action = torch.sigmoid(raw_output).cpu().numpy()
+
+        if self.do_update_policy:
+            if self.noise_state is None or self.noise_state.shape != raw_action.shape:
+                self.noise_state = np.zeros_like(raw_action)
+            self.noise_state += self.noise_theta * (-self.noise_state) \
+                                + self.noise_sigma * np.random.normal(size=raw_action.shape)
+            raw_action = np.clip(raw_action + self.noise_state, 0.0, 1.0)
 
         return raw_action
 
