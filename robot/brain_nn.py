@@ -49,7 +49,9 @@ class BrainNN(Brain):
         return next_point
 
     def to_string(self):
-        return f"{str(self.weights)}|{str(self.biases)}"
+        weights = {key: value for key, value in self.weights.items() if 'critic' not in key}
+        biases = {key: value for key, value in self.biases.items() if 'critic' not in key}
+        return f"{str(weights)}|{str(biases)}"
 
     @staticmethod
     def get_p_bounds(actuator_indices):

@@ -36,7 +36,7 @@ class Individual:
         best_experience = max(experience, key=lambda x: x[1])
 
         self.experience = experience
-        self.best_brain = best_experience[0]
+        self.best_brain = {k: v for k, v in best_experience[0].items() if "critic" not in k}
         self.objective_value = best_experience[1]
         self.best_inherited_objective_value = max(inherited_objective_values) if len(inherited_objective_values) > 0 else -math.inf
 
