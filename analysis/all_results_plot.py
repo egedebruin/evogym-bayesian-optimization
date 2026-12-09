@@ -93,7 +93,7 @@ def main():
             if curve is not None:
                 folder_to_curve[folder] = curve
 
-    plt.figure(figsize=(12, 8))
+    plt.figure(figsize=(20, 8))
     
     # Sort group names for consistent legend
     for group_name in sorted(grouped_data.keys()):
@@ -132,7 +132,14 @@ def main():
         evals_per_gen = 50
         x_vals = np.arange(1, max_gens + 1) * evals_per_gen * pop_size
         
-        label = os.path.basename(group_name)
+        # Include first folder name (subfolder of results) in the label
+        # group_name is like 'results/journal/some_experiment'
+        parts = os.path.normpath(group_name).split(os.sep)
+        if len(parts) > 1:
+            # Join everything from the second element (after 'results/')
+            label = "/".join(parts[1:])
+        else:
+            label = os.path.basename(group_name)
         
         line, = plt.plot(x_vals, mean_vals, label=label)
         plt.fill_between(x_vals, q25, q75, color=line.get_color(), alpha=0.1)
