@@ -68,92 +68,110 @@ def process_folder(folder):
 def main():
     set_style()
     results_dir = "results"
-    all_folders = get_all_result_folders(results_dir)
     
-    if not all_folders:
-        print(f"No result folders found in {results_dir}")
+    # Get all top-level folders in results
+    top_level_folders = [f for f in os.listdir(results_dir) if os.path.isdir(os.path.join(results_dir, f))]
+    
+    if not top_level_folders:
+        print(f"No folders found in {results_dir}")
         return
 
-    grouped_data = group_folders(all_folders)
-    
-    # Flatten folders for parallel processing
-    all_folders_to_process = []
-    for folders in grouped_data.values():
-        all_folders_to_process.extend(folders)
-    
-    print(f"Loading data from {len(all_folders_to_process)} folders using 5 processes...")
-    
-    # Use 5 processes as requested by user
-    num_processes = min(5, cpu_count())
-    
-    folder_to_curve = {}
-    with Pool(processes=num_processes) as pool:
-        results = pool.map(process_folder, all_folders_to_process)
-        for folder, curve in results:
-            if curve is not None:
-                folder_to_curve[folder] = curve
-
-    plt.figure(figsize=(20, 8))
-    
-    # Sort group names for consistent legend
-    for group_name in sorted(grouped_data.keys()):
-        folders = grouped_data[group_name]
-        curves = []
-        max_gens = 0
+    for top_folder in top_level_folders:
+        current_results_dir = os.path.join(results_dir, top_folder)
+        print(f"Processing top-level folder: {current_results_dir}")
         
-        for folder in folders:
-            if folder in folder_to_curve:
-                curve = folder_to_curve[folder]
-                curves.append(curve)
-                max_gens = max(max_gens, len(curve))
+        all_folders = get_all_result_folders(current_results_dir)
         
-        if not curves:
+        if not all_folders:
+            print(f"No result folders found in {current_results_dir}")
             continue
-            
-        # Pad curves to max_gens with NaNs if they are shorter
-        padded_curves = []
-        for c in curves:
-            if len(c) < max_gens:
-                padded = np.full(max_gens, np.nan)
-                padded[:len(c)] = c
-                padded_curves.append(padded)
-            else:
-                padded_curves.append(c)
-        
-        curves_array = np.array(padded_curves)
-        
-        # Calculate statistics
-        mean_vals = np.nanmedian(curves_array, axis=0)
-        q25 = np.nanpercentile(curves_array, 25, axis=0)
-        q75 = np.nanpercentile(curves_array, 75, axis=0)
-        
-        # Assuming constants from baseline_plot.py for x-axis scaling
-        pop_size = 100
-        evals_per_gen = 50
-        x_vals = np.arange(1, max_gens + 1) * evals_per_gen * pop_size
-        
-        # Include first folder name (subfolder of results) in the label
-        # group_name is like 'results/journal/some_experiment'
-        parts = os.path.normpath(group_name).split(os.sep)
-        if len(parts) > 1:
-            # Join everything from the second element (after 'results/')
-            label = "/".join(parts[1:])
-        else:
-            label = os.path.basename(group_name)
-        
-        line, = plt.plot(x_vals, mean_vals, label=label)
-        plt.fill_between(x_vals, q25, q75, color=line.get_color(), alpha=0.1)
 
-    plt.xlabel("Evaluations")
-    plt.ylabel("Fitness")
-    plt.title("Performance over Generations (Averaged over Repetitions)")
-    plt.legend(bbox_to_anchor=(1.05, 1), loc='upper left', frameon=False)
-    plt.tight_layout()
-    
-    output_path = "analysis/all_results_plot.png"
-    plt.savefig(output_path)
-    print(f"Plot saved to {output_path}")
-    plt.show()
+        grouped_data = group_folders(all_folders)
+        
+        # Flatten folders for parallel processing
+        all_folders_to_process = []
+        for folders in grouped_data.values():
+            all_folders_to_process.extend(folders)
+        
+        print(f"Loading data from {len(all_folders_to_process)} folders using 5 processes...")
+        
+        # Use 5 processes as requested by user
+        num_processes = min(5, cpu_count())
+        
+        folder_to_curve = {}
+        with Pool(processes=num_processes) as pool:
+            results = pool.map(process_folder, all_folders_to_process)
+            for folder, curve in results:
+                if curve is not None:
+                    folder_to_curve[folder] = curve
+
+        if not folder_to_curve:
+            print(f"No data loaded for {current_results_dir}")
+            continue
+
+        plt.figure(figsize=(20, 8))
+        
+        # Sort group names for consistent legend
+        for group_name in sorted(grouped_data.keys()):
+            folders = grouped_data[group_name]
+            curves = []
+            max_gens = 0
+            
+            for folder in folders:
+                if folder in folder_to_curve:
+                    curve = folder_to_curve[folder]
+                    curves.append(curve)
+                    max_gens = max(max_gens, len(curve))
+            
+            if not curves:
+                continue
+                
+            # Pad curves to max_gens with NaNs if they are shorter
+            padded_curves = []
+            for c in curves:
+                if len(c) < max_gens:
+                    padded = np.full(max_gens, np.nan)
+                    padded[:len(c)] = c
+                    padded_curves.append(padded)
+                else:
+                    padded_curves.append(c)
+            
+            curves_array = np.array(padded_curves)
+            
+            # Calculate statistics
+            mean_vals = np.nanmedian(curves_array, axis=0)
+            q25 = np.nanpercentile(curves_array, 25, axis=0)
+            q75 = np.nanpercentile(curves_array, 75, axis=0)
+            
+            # Assuming constants from baseline_plot.py for x-axis scaling
+            pop_size = 100
+            evals_per_gen = 50
+            x_vals = np.arange(1, max_gens + 1) * evals_per_gen * pop_size
+            
+            # Include first folder name (subfolder of results) in the label
+            # group_name is like 'results/journal/some_experiment'
+            parts = os.path.normpath(group_name).split(os.sep)
+            
+            # Try to find 'results' in parts and take everything after it
+            try:
+                results_idx = parts.index("results")
+                label = "/".join(parts[results_idx + 1:])
+            except ValueError:
+                label = os.path.basename(group_name)
+            
+            line, = plt.plot(x_vals, mean_vals, label=label)
+            plt.fill_between(x_vals, q25, q75, color=line.get_color(), alpha=0.1)
+
+        plt.xlabel("Evaluations")
+        plt.ylabel("Fitness")
+        plt.title(f"Performance over Generations - {top_folder} (Averaged over Repetitions)")
+        plt.legend(bbox_to_anchor=(1.05, 1), loc='upper left', frameon=False)
+        plt.tight_layout()
+        
+        output_path = f"analysis/all_results_plot_{top_folder}.png"
+        plt.savefig(output_path)
+        print(f"Plot saved to {output_path}")
+        plt.close() # Close to free memory and avoid overlapping plots
 
 if __name__ == "__main__":
     main()
